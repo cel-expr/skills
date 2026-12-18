@@ -167,7 +167,7 @@ if [[ -z "${CLI_BIN}" ]]; then
   trap 'rm -rf "${TMP_DIR}"' EXIT
   CLI_BIN="${TMP_DIR}/cel-expr"
   echo "Building cel-expr CLI binary..."
-  (cd "${REPO_ROOT}" && go build -o "${CLI_BIN}" ./cmd/cli)
+  (cd "${REPO_ROOT}" && go build -o "${CLI_BIN}" ./cmd/cel-expr)
 elif [[ ! -x "${CLI_BIN}" ]]; then
   echo "Error: Specified binary '${CLI_BIN}' does not exist or is not executable." >&2
   exit 1
