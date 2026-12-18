@@ -1,10 +1,10 @@
 module github.com/cel-expr/skills
 
-go 1.25.0
+go 1.27.0
 
 require (
-	cel.dev/cel-go v0.32.0
-	cel.dev/cel-go/policy v0.32.0
+	cel.dev/cel-go v0.33.5
+	cel.dev/cel-go/policy v0.33.5
 	cel.dev/expr v0.25.3
 	github.com/modelcontextprotocol/go-sdk v1.6.0
 	go.yaml.in/yaml/v3 v3.0.4
