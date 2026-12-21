@@ -42,12 +42,12 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [options] [file...]
 
-Evaluates CEL conformance tests from cel-spec against cel-go using the
+Evaluates CEL conformance tests from cel-conformance against cel-go using the
 cel-expr CLI conformance target.
 
 Options:
-  -d, --dir <path>       Directory containing cel-spec .textproto files
-                         (default: auto-detected from GOPATH or ../cel-spec)
+  -d, --dir <path>       Directory containing cel-conformance .textproto files
+                         (default: auto-detected from GOPATH or ../cel-conformance)
   -f, --filter <str>     Filter test cases by name substring
   -s, --skip <str>       Test prefixes to skip (comma-separated)
       --file <name>      Run only a specific test file (e.g. basic.textproto)
@@ -55,6 +55,12 @@ Options:
                          (default: builds a temporary binary via 'go build')
   -v, --verbose          Print verbose JSON output for each test file
   -h, --help             Show this help message and exit
+
+Environment variables:
+  CEL_CONFORMANCE_TESTDATA  Direct path to the testdata directory
+  CEL_CONFORMANCE_DIR       Root of a cel-conformance checkout
+  CEL_SPEC_TESTDATA         Legacy direct testdata path (still supported)
+  CEL_SPEC_DIR              Legacy cel-spec checkout root (still supported)
 
 Examples:
   # Run all conformance tests:
@@ -66,36 +72,98 @@ Examples:
   # Filter to a specific test name across all suites:
   $(basename "$0") --filter int_zero
 
-  # Specify a custom cel-spec testdata directory:
-  $(basename "$0") --dir /path/to/cel-spec/tests/simple/testdata
+  # Specify a custom cel-conformance testdata directory:
+  $(basename "$0") --dir /path/to/cel-conformance/tests/simple/testdata
 EOF
 }
 
-# Locate testdata directory
+# Locate the CEL conformance testdata directory.
+# Prefer the current cel-conformance repository and keep cel-spec locations
+# as fallbacks for users with an older checkout.
 find_testdata_dir() {
-  if [[ -n "${CEL_SPEC_TESTDATA:-}" && -d "${CEL_SPEC_TESTDATA}" ]]; then
-    echo "${CEL_SPEC_TESTDATA}"
-    return
-  fi
-  if [[ -n "${CEL_SPEC_DIR:-}" && -d "${CEL_SPEC_DIR}/tests/simple/testdata" ]]; then
-    echo "${CEL_SPEC_DIR}/tests/simple/testdata"
-    return
+  # Current environment-variable overrides take precedence.
+  if [[ -n "${CEL_CONFORMANCE_TESTDATA:-}" && -d "${CEL_CONFORMANCE_TESTDATA}" ]]; then
+    printf '%s\n' "${CEL_CONFORMANCE_TESTDATA}"
+    return 0
   fi
 
-  local candidates=(
-    "$(go env GOPATH 2>/dev/null || echo '')/src/github.com/cel-expr/cel-spec/tests/simple/testdata"
+  if [[ -n "${CEL_CONFORMANCE_DIR:-}" && -d "${CEL_CONFORMANCE_DIR}/tests/simple/testdata" ]]; then
+    printf '%s\n' "${CEL_CONFORMANCE_DIR}/tests/simple/testdata"
+    return 0
+  fi
+
+  # Keep the previous environment variables working for existing users.
+  if [[ -n "${CEL_SPEC_TESTDATA:-}" && -d "${CEL_SPEC_TESTDATA}" ]]; then
+    printf '%s\n' "${CEL_SPEC_TESTDATA}"
+    return 0
+  fi
+
+  if [[ -n "${CEL_SPEC_DIR:-}" && -d "${CEL_SPEC_DIR}/tests/simple/testdata" ]]; then
+    printf '%s\n' "${CEL_SPEC_DIR}/tests/simple/testdata"
+    return 0
+  fi
+
+  local candidates=()
+  local gopath=""
+  local gopath_entry
+  local -a gopath_entries=()
+
+  # GOPATH discovery is optional. The runner can still use --bin when Go is
+  # unavailable in this shell.
+  if command -v go >/dev/null 2>&1; then
+    gopath="$(go env GOPATH 2>/dev/null || true)"
+    if [[ -n "${gopath}" ]]; then
+      # Windows GOPATH lists use semicolons; Unix lists use colons. Preserve
+      # a Windows drive-letter colon when running under Git Bash.
+      if [[ "${gopath}" == *';'* ]]; then
+        IFS=';' read -r -a gopath_entries <<< "${gopath}"
+      elif [[ "${gopath}" =~ ^[A-Za-z]:[\\/] ]]; then
+        gopath_entries=("${gopath}")
+      elif [[ "${gopath}" == *':'* ]]; then
+        IFS=':' read -r -a gopath_entries <<< "${gopath}"
+      else
+        gopath_entries=("${gopath}")
+      fi
+
+      # Prefer the new repository under each GOPATH entry.
+      for gopath_entry in "${gopath_entries[@]}"; do
+        [[ -n "${gopath_entry}" ]] || continue
+        candidates+=(
+          "${gopath_entry}/src/github.com/cel-expr/cel-conformance/tests/simple/testdata"
+        )
+      done
+    fi
+  fi
+
+  # Prefer sibling checkouts of the new repository.
+  candidates+=(
+    "${REPO_ROOT}/../cel-conformance/tests/simple/testdata"
+    "${REPO_ROOT}/../../cel-expr/cel-conformance/tests/simple/testdata"
+  )
+
+  # Legacy cel-spec paths are fallbacks only.
+  if [[ -n "${gopath}" ]]; then
+    for gopath_entry in "${gopath_entries[@]}"; do
+      [[ -n "${gopath_entry}" ]] || continue
+      candidates+=(
+        "${gopath_entry}/src/github.com/cel-expr/cel-spec/tests/simple/testdata"
+      )
+    done
+  fi
+  candidates+=(
     "${REPO_ROOT}/../cel-spec/tests/simple/testdata"
     "${REPO_ROOT}/../../cel-expr/cel-spec/tests/simple/testdata"
   )
 
+  local dir
   for dir in "${candidates[@]}"; do
     if [[ -n "${dir}" && -d "${dir}" ]]; then
-      echo "${dir}"
-      return
+      printf '%s\n' "${dir}"
+      return 0
     fi
   done
 
-  echo ""
+  printf '\n'
 }
 
 TESTDATA_DIR=""
@@ -154,9 +222,15 @@ if [[ -z "${TESTDATA_DIR}" ]]; then
   TESTDATA_DIR="$(find_testdata_dir)"
 fi
 
-if [[ -z "${TESTDATA_DIR}" && -z "${SPECIFIC_FILE}" ]]; then
-  echo "Error: cel-spec testdata directory could not be located." >&2
-  echo "Please specify with -d / --dir <path> or set CEL_SPEC_TESTDATA." >&2
+if [[ -n "${TESTDATA_DIR}" && ! -d "${TESTDATA_DIR}" ]]; then
+  echo "Error: Testdata directory '${TESTDATA_DIR}' does not exist." >&2
+  exit 1
+fi
+
+if [[ -z "${TESTDATA_DIR}" && ( -z "${SPECIFIC_FILE}" || ! -f "${SPECIFIC_FILE}" ) ]]; then
+  echo "Error: CEL conformance testdata directory could not be located." >&2
+  echo "Specify with --dir, set CEL_CONFORMANCE_TESTDATA, or set CEL_CONFORMANCE_DIR." >&2
+  echo "Legacy CEL_SPEC_TESTDATA and CEL_SPEC_DIR variables are also supported." >&2
   exit 1
 fi
 
@@ -188,6 +262,11 @@ if [[ -n "${SPECIFIC_FILE}" ]]; then
     FILES+=("${TESTDATA_DIR}/${SPECIFIC_FILE}")
   else
     echo "Error: Test file '${SPECIFIC_FILE}' not found." >&2
+    if [[ -n "${TESTDATA_DIR}" ]]; then
+      echo "Looked in: ${TESTDATA_DIR}" >&2
+    else
+      echo "No testdata directory was discovered. Use --dir or CEL_CONFORMANCE_TESTDATA." >&2
+    fi
     exit 1
   fi
 else
