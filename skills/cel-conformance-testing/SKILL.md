@@ -170,7 +170,7 @@ Call the `cel_evaluate_conformance` tool with:
 
 Or pass inline textproto or protojson directly as the `tests` argument.
 
-## Publishing Conformance Tests to GitHub `cel-spec`
+## Publishing Conformance Tests to GitHub `cel-conformance`
 
 Follow this workflow to contribute conformance tests to the upstream specification:
 
